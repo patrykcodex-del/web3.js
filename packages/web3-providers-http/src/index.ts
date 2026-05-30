@@ -26,7 +26,12 @@ import {
 	Web3BaseProvider,
 	Web3ProviderStatus,
 } from 'web3-types';
-import { InvalidClientError, MethodNotImplementedError, ResponseError } from 'web3-errors';
+import {
+	InvalidClientError,
+	MethodNotImplementedError,
+	OperationTimeoutError,
+	ResponseError,
+} from 'web3-errors';
 import { HttpProviderOptions } from './types.js';
 
 export { HttpProviderOptions } from './types.js';
@@ -40,12 +45,22 @@ export default class HttpProvider<
 	public constructor(clientUrl: string, httpProviderOptions?: HttpProviderOptions) {
 		super();
 		if (!HttpProvider.validateClientUrl(clientUrl)) throw new InvalidClientError(clientUrl);
+		if (
+			httpProviderOptions?.timeout !== undefined &&
+			!HttpProvider.validateTimeout(httpProviderOptions.timeout)
+		) {
+			throw new InvalidClientError(`Invalid request timeout: ${httpProviderOptions.timeout}`);
+		}
 		this.clientUrl = clientUrl;
 		this.httpProviderOptions = httpProviderOptions;
 	}
 
 	private static validateClientUrl(clientUrl: string): boolean {
 		return typeof clientUrl === 'string' ? /^http(s)?:\/\//i.test(clientUrl) : false;
+	}
+
+	private static validateTimeout(timeout: number): boolean {
+		return Number.isInteger(timeout) && timeout >= 0;
 	}
 
 	/* eslint-disable class-methods-use-this */
@@ -65,19 +80,42 @@ export default class HttpProvider<
 		payload: Web3APIPayload<API, Method>,
 		requestOptions?: RequestInit,
 	): Promise<JsonRpcResponseWithResult<ResultType>> {
+		let requestTimeoutId: ReturnType<typeof setTimeout> | undefined;
+		let abortController: AbortController | undefined;
+
 		const providerOptionsCombined = {
 			...this.httpProviderOptions?.providerOptions,
 			...requestOptions,
 		};
-		const response = await fetch(this.clientUrl, {
-			...providerOptionsCombined,
-			method: 'POST',
-			headers: {
-				...providerOptionsCombined.headers,
-				'Content-Type': 'application/json',
-			},
-			body: JSON.stringify(payload),
-		});
+
+		if (this.httpProviderOptions?.timeout !== undefined) {
+			abortController = new AbortController();
+			requestTimeoutId = setTimeout(() => abortController?.abort(), this.httpProviderOptions.timeout);
+		}
+
+		let response: Response;
+		try {
+			response = await fetch(this.clientUrl, {
+				...providerOptionsCombined,
+				method: 'POST',
+				headers: {
+					...providerOptionsCombined.headers,
+					'Content-Type': 'application/json',
+				},
+				body: JSON.stringify(payload),
+				signal: abortController?.signal ?? providerOptionsCombined.signal,
+			});
+		} catch (error) {
+			if (abortController?.signal.aborted) {
+				throw new OperationTimeoutError(
+					`HTTP request timed out after ${this.httpProviderOptions?.timeout ?? 0} ms`,
+				);
+			}
+			throw error;
+		} finally {
+			if (requestTimeoutId) clearTimeout(requestTimeoutId);
+		}
+
 		if (!response.ok) {
 			// eslint-disable-next-line @typescript-eslint/no-unsafe-argument
 			throw new ResponseError(await response.json(), undefined, undefined, response.status);

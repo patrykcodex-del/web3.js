@@ -63,5 +63,34 @@ describe('HttpProvider - implemented methods', () => {
 
 			await expect(httpProvider.request(jsonRpcPayload)).rejects.toThrow(ResponseError);
 		});
+
+		it('should pass the timeout abort signal to fetch', async () => {
+			fetchMock.mockResponseOnce(JSON.stringify(mockGetBalanceResponse));
+
+			const providerWithTimeout = new HttpProvider('http://localhost:8545', {
+				timeout: 100,
+			});
+
+			await expect(providerWithTimeout.request(jsonRpcPayload)).resolves.toStrictEqual(
+				mockGetBalanceResponse,
+			);
+			expect(fetchMock.mock.calls[0][1]).toHaveProperty('signal');
+		});
+
+		it('should reject when the HTTP request exceeds the configured timeout', async () => {
+			fetchMock.mockImplementationOnce(
+				async (_url?: string | Request, init?: RequestInit) =>
+					new Promise((resolve, reject) => {
+						init?.signal?.addEventListener('abort', () => reject(new Error('Aborted')));
+						setTimeout(() => resolve(new Response(JSON.stringify(mockGetBalanceResponse))), 50);
+					}),
+			);
+
+			const providerWithTimeout = new HttpProvider('http://localhost:8545', { timeout: 1 });
+
+			await expect(providerWithTimeout.request(jsonRpcPayload)).rejects.toThrow(
+				'HTTP request timed out after 1 ms',
+			);
+		});
 	});
 });

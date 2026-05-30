@@ -16,5 +16,10 @@ along with web3.js.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 export interface HttpProviderOptions {
-	providerOptions: RequestInit;
+	providerOptions?: RequestInit;
+	/**
+	 * Request timeout in milliseconds. When set, the HTTP request is aborted
+	 * if the response is not received before the timeout expires.
+	 */
+	timeout?: number;
 }
